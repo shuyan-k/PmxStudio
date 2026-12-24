@@ -52,7 +52,8 @@ struct TimelineState {
 int timeline_max_frame(const Viewer& v);
 
 // 用当前 motion / motion_binding 重建 clip（导入 VMD 后调用）。
-void timeline_sync_from_motion(Viewer& v);
+// keep_playhead=true 时保留当前播放头（叠加 VMD 时继续停在原帧）。
+void timeline_sync_from_motion(Viewer& v, bool keep_playhead = false);
 // 载入外部 clip（例如烘焙结果）；同时更新绑定。
 void timeline_set_clip(Viewer& v, pmx::AnimClip clip);
 void timeline_clear(Viewer& v);

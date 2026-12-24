@@ -107,6 +107,10 @@ struct VmdBinding {
 VmdMotion load_vmd(const std::string& path);
 VmdBinding bind_vmd(const Model& model, const VmdMotion& motion);
 
+// 把 src 的模型动作轨道叠加到 dst：同名骨骼 / 形态轨道以 src 覆盖，
+// src 带表示枠帧时一并覆盖；长度取两者较长者。用于同时播放多个 VMD。
+void merge_vmd(VmdMotion& dst, const VmdMotion& src);
+
 // 采样指定帧写入 pose（重置为静止姿态后覆盖 base 旋转 / 位移），形态权重写入 weights。
 void evaluate_vmd(const VmdMotion& motion, const VmdBinding& binding, double frame,
                   Pose& pose, MorphWeights* morph_weights);

@@ -200,6 +200,72 @@ void test_roundtrip() {
     check_motion(motion3, "第二次往返", false);
 }
 
+void test_merge() {
+    // 叠加两个 VMD：骨骼来自 body、形态来自 face，互不覆盖且同时生效。
+    pmx::VmdMotion body;
+    pmx::VmdBoneTrack center;
+    center.name = "center";
+    center.keys.push_back(pmx::VmdBoneKey{0, pmx::Vec3{0.0f, 0.0f, 0.0f},
+                                          pmx::identity_quat(), {}});
+    center.keys.push_back(pmx::VmdBoneKey{10, pmx::Vec3{1.0f, 0.0f, 0.0f},
+                                          pmx::identity_quat(), {}});
+    body.bone_tracks.push_back(center);
+    body.model_name = "body";
+    body.max_frame = 10;
+
+    pmx::VmdMotion face;
+    pmx::VmdMorphTrack smile;
+    smile.name = "smile";
+    smile.keys.push_back(pmx::VmdMorphKey{0, 0.0f});
+    smile.keys.push_back(pmx::VmdMorphKey{20, 1.0f});
+    face.morph_tracks.push_back(smile);
+    face.model_name = "face";
+    face.max_frame = 20;
+
+    pmx::VmdMotion merged = body;
+    pmx::merge_vmd(merged, face);
+    check(merged.bone_tracks.size() == 1 && merged.bone_tracks[0].name == "center",
+          "merge_vmd 保留原骨骼轨");
+    check(merged.morph_tracks.size() == 1 && merged.morph_tracks[0].name == "smile",
+          "merge_vmd 追加形态轨");
+    check(merged.max_frame == 20, "merge_vmd 长度取较长者");
+
+    // 同名轨道以后导入的为准。
+    pmx::VmdMotion face2;
+    pmx::VmdMorphTrack smile2;
+    smile2.name = "smile";
+    smile2.keys.push_back(pmx::VmdMorphKey{0, 1.0f});
+    face2.morph_tracks.push_back(smile2);
+    face2.max_frame = 0;
+    pmx::merge_vmd(merged, face2);
+    check(merged.morph_tracks.size() == 1 && merged.morph_tracks[0].keys.size() == 1 &&
+              merged.morph_tracks[0].keys[0].weight == 1.0f,
+          "merge_vmd 同名形态轨覆盖");
+
+    // AnimClip 叠加：绑定索引相同的轨道覆盖，其余保留，采样能同时取到骨骼与形态。
+    pmx::VmdBinding body_binding;
+    body_binding.bone_target = {0};
+    body_binding.morph_target = {};
+    const pmx::AnimClip body_clip = pmx::from_vmd(body, body_binding);
+    pmx::VmdBinding face_binding;
+    face_binding.bone_target = {};
+    face_binding.morph_target = {1};
+    pmx::AnimClip merged_clip = body_clip;
+    pmx::merge_clip(merged_clip, pmx::from_vmd(face, face_binding));
+    check(merged_clip.bones.size() == 1 && merged_clip.morphs.size() == 1,
+          "merge_clip 轨道数");
+    check(merged_clip.morphs[0].morph == 1 && merged_clip.bones[0].bone == 0,
+          "merge_clip 绑定索引保留");
+
+    pmx::Vec3 pos;
+    pmx::Quat rot;
+    check(pmx::sample_bone_track(merged_clip.bones[0], 10.0, pos, rot),
+          "叠加后骨骼轨可采样");
+    check_vec(pos, pmx::Vec3{1.0f, 0.0f, 0.0f}, 1e-5, "叠加后骨骼轨生效");
+    check_near(pmx::sample_morph_track(merged_clip.morphs[0], 10.0), 0.5, 1e-5,
+               "叠加后形态轨生效");
+}
+
 void test_binary() {
     const pmx::VmdMotion motion = make_motion();
 
@@ -291,6 +357,7 @@ void test_sampling() {
 
 int main() {
     test_roundtrip();
+    test_merge();
     test_binary();
     test_sampling();
     if (g_failures != 0) {

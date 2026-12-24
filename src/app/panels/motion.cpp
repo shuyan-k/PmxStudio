@@ -18,14 +18,16 @@ void panel_motion(Viewer& v) {
     }
 
     if (ImGui::Button("导入 VMD…")) {
-        const std::string path = pick_open_file(kVmdFilter, L"导入 VMD 动作");
-        if (!path.empty()) {
+        const std::vector<std::string> paths =
+            pick_open_files(kVmdFilter, L"导入 VMD 动作（可多选叠加）");
+        if (!paths.empty()) {
             std::string err;
-            if (v.load_vmd_file(path, &err)) v.error.clear();
+            if (v.load_vmd_files(paths, &err, true)) v.error.clear();
             else v.error = err;
         }
     }
-    ImGui::SetItemTooltip("载入 .vmd 动作并按 30 fps 时间轴预览");
+    ImGui::SetItemTooltip(
+        "载入 .vmd 动作并按 30 fps 时间轴预览；已加载动作时叠加播放，同名轨道以新文件为准");
     ImGui::SameLine();
     ImGui::BeginDisabled(!v.motion);
     if (ImGui::Button("清除动作")) v.clear_motion();
@@ -35,12 +37,20 @@ void panel_motion(Viewer& v) {
         ImGui::Spacing();
         ImGui::TextDisabled("拖入 .vmd 文件，或使用「文件 → 导入 VMD…」。");
         ImGui::TextDisabled("动作按名称绑定到模型骨骼 / 形态，未匹配的轨道会被跳过。");
+        ImGui::TextDisabled("可一次拖入或选择多个 VMD（如身体 + 表情），会叠加同时播放。");
         return;
     }
 
     const pmx::VmdMotion& motion = *v.motion;
     ImGui::SeparatorText("动作信息");
-    ImGui::TextWrapped("%s", motion.source.c_str());
+    if (v.motion_sources.size() > 1) {
+        ImGui::TextDisabled("已叠加 %d 个 VMD（同名轨道以后导入的为准）：",
+                            static_cast<int>(v.motion_sources.size()));
+        for (const std::string& src : v.motion_sources)
+            ImGui::TextWrapped("· %s", src.c_str());
+    } else {
+        ImGui::TextWrapped("%s", motion.source.c_str());
+    }
     if (!motion.model_name.empty())
         ImGui::TextDisabled("动作模型：%s", motion.model_name.c_str());
     ImGui::TextDisabled("模型动作：骨骼轨道 %d · 形态轨道 %d · 时长 %d 帧",

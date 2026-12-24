@@ -266,7 +266,7 @@ int g_active_track = -1;
 
 // ================================================================ 状态同步
 
-void timeline_sync_from_motion(Viewer& v) {
+void timeline_sync_from_motion(Viewer& v, bool keep_playhead) {
     if (!v.motion) return;
     v.timeline.clip =
         std::make_unique<pmx::AnimClip>(pmx::from_vmd(*v.motion, v.motion_binding));
@@ -275,9 +275,15 @@ void timeline_sync_from_motion(Viewer& v) {
     v.timeline.selection.clear();
     v.timeline.active_track = -1;
     v.timeline.active_key = -1;
-    v.timeline.frame = 0.0;
     v.timeline.dragging_playhead = false;
-    v.motion_frame = 0.0f;
+    if (keep_playhead) {
+        const int max_frame = std::max(v.timeline.model_max_frame(), v.camera_motion.max_frame());
+        v.motion_frame = std::min(v.motion_frame, static_cast<float>(max_frame));
+        v.timeline.frame = v.motion_frame;
+    } else {
+        v.timeline.frame = 0.0;
+        v.motion_frame = 0.0f;
+    }
     v.motion_dirty = true;
     if (v.timeline.px_per_frame <= 0.0f) v.timeline.px_per_frame = 6.0f;
 }

@@ -31,6 +31,8 @@ extern const wchar_t* kPmxFilter;
 extern const wchar_t* kVpdFilter;
 extern const wchar_t* kVmdFilter;
 std::string pick_open_file(const wchar_t* filter, const wchar_t* title);
+// 支持多选的文件对话框（Windows 专用，其他平台返回空）。
+std::vector<std::string> pick_open_files(const wchar_t* filter, const wchar_t* title);
 std::string pick_save_file(const wchar_t* filter, const wchar_t* title,
                            const std::string& default_path, const wchar_t* def_ext);
 
@@ -238,6 +240,8 @@ struct Viewer {
     // 同一文件里的相机帧不放在这里，导入时拆进 camera_motion。
     std::unique_ptr<pmx::VmdMotion> motion;
     pmx::VmdBinding motion_binding;
+    // 叠加到当前模型动作里的 VMD 文件列表（按导入顺序，后导入的同名轨道覆盖先导入的）。
+    std::vector<std::string> motion_sources;
     float motion_frame = 0.0f;
     float motion_speed = 1.0f;
     bool motion_playing = false;
@@ -388,7 +392,11 @@ struct Viewer {
     bool load_model(const std::string& path, std::string* err);
     bool apply_vpd_file(const std::string& path, std::string* err);
     // 导入 VMD：文件里的模型动作与相机动作分别落到 timeline / camera_motion。
-    bool load_vmd_file(const std::string& path, std::string* err);
+    // merge=true 且已有模型动作时把轨道叠加到当前动作（同时播放），同名轨道以新文件为准。
+    bool load_vmd_file(const std::string& path, std::string* err, bool merge = false);
+    // 批量导入 VMD：merge=true 时全部叠加到当前动作；merge=false 时第一个替换、其余叠加。
+    bool load_vmd_files(const std::vector<std::string>& paths, std::string* err,
+                        bool merge = false);
     // 只导入相机动作（不动模型动作），供「相机」页使用。
     bool load_camera_file(const std::string& path, std::string* err);
     void clear_motion();

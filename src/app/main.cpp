@@ -103,6 +103,37 @@ std::string pick_open_file(const wchar_t* filter, const wchar_t* title) {
     return wide_to_utf8(buf);
 }
 
+// 支持多选的文件对话框：单选时返回完整路径，多选时解析 "目录\0文件名\0…"。
+std::vector<std::string> pick_open_files(const wchar_t* filter, const wchar_t* title) {
+    std::vector<std::string> out;
+    std::vector<wchar_t> buf(65536, L'\0');
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = g_owner;
+    ofn.lpstrFilter = filter;
+    ofn.lpstrFile = buf.data();
+    ofn.nMaxFile = static_cast<DWORD>(buf.size());
+    ofn.lpstrTitle = title;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR |
+                OFN_ALLOWMULTISELECT | OFN_EXPLORER;
+    if (!GetOpenFileNameW(&ofn)) return out;
+    const wchar_t* p = buf.data();
+    const std::wstring dir = p;
+    p += dir.size() + 1;
+    if (*p == L'\0') {
+        out.push_back(wide_to_utf8(dir));
+        return out;
+    }
+    const std::wstring sep =
+        (!dir.empty() && (dir.back() == L'\\' || dir.back() == L'/')) ? L"" : L"\\";
+    while (*p != L'\0') {
+        const std::wstring name = p;
+        p += name.size() + 1;
+        out.push_back(wide_to_utf8(dir + sep + name));
+    }
+    return out;
+}
+
 std::string pick_save_file(const wchar_t* filter, const wchar_t* title,
                            const std::string& default_path, const wchar_t* def_ext) {
     wchar_t buf[1024] = L"";
@@ -124,6 +155,9 @@ std::string pick_save_file(const wchar_t* filter, const wchar_t* title,
 #else
 // 非 Windows 平台没有资源管理器对话框，退回空路径（仍可用拖放）。
 std::string pick_open_file(const wchar_t*, const wchar_t*) { return std::string(); }
+std::vector<std::string> pick_open_files(const wchar_t*, const wchar_t*) {
+    return std::vector<std::string>();
+}
 std::string pick_save_file(const wchar_t*, const wchar_t*, const std::string&,
                            const wchar_t*) {
     return std::string();
@@ -219,6 +253,7 @@ bool Viewer::load_model(const std::string& path, std::string* err) {
         // 换模型后旧的 VMD 绑定失效，动作随之清空。
         motion.reset();
         motion_binding = pmx::VmdBinding{};
+        motion_sources.clear();
         motion_frame = 0.0f;
         motion_playing = false;
         motion_dirty = false;
@@ -791,10 +826,11 @@ void Viewer::draw_ui() {
             error = "尚未加载模型";
             return;
         }
-        const std::string path = pick_open_file(kVmdFilter, L"导入 VMD（动作 / 相机）");
-        if (path.empty()) return;
+        const std::vector<std::string> paths =
+            pick_open_files(kVmdFilter, L"导入 VMD（动作 / 相机，可多选叠加）");
+        if (paths.empty()) return;
         std::string err;
-        if (load_vmd_file(path, &err)) error.clear();
+        if (load_vmd_files(paths, &err, true)) error.clear();
         else error = err;
     };
     auto save = [this]() { save_model_dialog(false); };
@@ -1473,7 +1509,7 @@ bool Viewer::apply_vpd_file(const std::string& path, std::string* err) {
     }
 }
 
-bool Viewer::load_vmd_file(const std::string& path, std::string* err) {
+bool Viewer::load_vmd_file(const std::string& path, std::string* err, bool merge) {
     if (!pose) {
         if (err) *err = "尚未加载模型";
         return false;
@@ -1495,26 +1531,56 @@ bool Viewer::load_vmd_file(const std::string& path, std::string* err) {
             return false;
         }
 
-        motion_frame = 0.0f;
-        motion_speed = 1.0f;
+        // 已有模型动作时叠加：保留原动作，把新文件的轨道合并进来同时播放。
+        const bool stacking = merge && motion != nullptr;
+        if (!stacking) {
+            motion_frame = 0.0f;
+            motion_speed = 1.0f;
+        }
         if (has_model) {
             // Viewer::motion 只保存模型动作；相机帧已拆进 camera_track。
             loaded->camera_track.clear();
             loaded->max_frame = loaded->model_max_frame();
-            motion = std::move(loaded);
-            motion_binding = pmx::bind_vmd(model, *motion);
-            motion_loop = true;
-            motion_playing = motion->max_frame > 0;
-            motion_dirty = true;
-            vmd_path = path;
-            // 时间线以 clip 为编辑对象；导入时同步一份，之后两者保持一致。
-            if (pmx::modules().timeline) {
-                timeline_sync_from_motion(*this);
-                timeline.enabled = true;
-                motion_dirty_edit = false;
+            if (stacking) {
+                const pmx::VmdBinding new_binding = pmx::bind_vmd(model, *loaded);
+                pmx::merge_vmd(*motion, *loaded);
+                motion_binding = pmx::bind_vmd(model, *motion);
+                if (pmx::modules().timeline) {
+                    if (timeline.clip) {
+                        pmx::merge_clip(*timeline.clip,
+                                        pmx::from_vmd(*loaded, new_binding));
+                        timeline.binding = motion_binding;
+                    } else {
+                        timeline_sync_from_motion(*this, true);
+                    }
+                }
+                if (motion_sources.empty() && !motion->source.empty())
+                    motion_sources.push_back(motion->source);
+                if (std::find(motion_sources.begin(), motion_sources.end(), path) ==
+                    motion_sources.end())
+                    motion_sources.push_back(path);
+                if (motion_frame > static_cast<float>(motion->max_frame))
+                    motion_frame = static_cast<float>(motion->max_frame);
+                motion_dirty = true;
+                apply_motion_frame();
+            } else {
+                motion = std::move(loaded);
+                motion_binding = pmx::bind_vmd(model, *motion);
+                motion_loop = true;
+                motion_playing = motion->max_frame > 0;
+                motion_dirty = true;
+                vmd_path = path;
+                motion_sources.clear();
+                motion_sources.push_back(path);
+                // 时间线以 clip 为编辑对象；导入时同步一份，之后两者保持一致。
+                if (pmx::modules().timeline) {
+                    timeline_sync_from_motion(*this);
+                    timeline.enabled = true;
+                    motion_dirty_edit = false;
+                }
+                clear_manual_pose();
+                apply_motion_frame();  // 先落到第 0 帧，物理复位也以该帧为初始姿态
             }
-            clear_manual_pose();
-            apply_motion_frame();  // 先落到第 0 帧，物理复位也以该帧为初始姿态
         }
 
         if (has_camera) {
@@ -1527,8 +1593,11 @@ bool Viewer::load_vmd_file(const std::string& path, std::string* err) {
                 camera_view = true;
             }
             if (camera_view) apply_camera_motion();
-            motion_playing = has_model ? (motion_playing || camera_view)
-                                       : (camera_motion.max_frame() > 0);
+            if (!stacking)
+                motion_playing = has_model ? (motion_playing || camera_view)
+                                           : (camera_motion.max_frame() > 0);
+            else if (!has_model && camera_motion.max_frame() > 0)
+                motion_playing = true;
         }
 
 #ifdef PMX_ENABLE_PHYSICS
@@ -1537,12 +1606,15 @@ bool Viewer::load_vmd_file(const std::string& path, std::string* err) {
 
         if (has_model) {
             const pmx::VmdMotion& m = *motion;
-            status = "已导入 VMD " + path + "（骨骼 " +
+            const std::string prefix = stacking ? "已叠加 VMD " : "已导入 VMD ";
+            status = prefix + path + "（骨骼 " +
                      std::to_string(motion_binding.bone_matched) + "/" +
                      std::to_string(m.bone_tracks.size()) + " 匹配 · 形态 " +
                      std::to_string(motion_binding.morph_matched) + "/" +
                      std::to_string(m.morph_tracks.size()) + " 匹配 · 模型动作 " +
                      std::to_string(m.model_max_frame()) + " 帧";
+            if (stacking)
+                status += " · 已叠加 " + std::to_string(motion_sources.size()) + " 个 VMD";
             if (has_camera)
                 status += " · 相机 " + std::to_string(camera_motion.track.keys.size()) +
                           " 帧（独立）";
@@ -1557,6 +1629,32 @@ bool Viewer::load_vmd_file(const std::string& path, std::string* err) {
         if (err) *err = e.what();
         return false;
     }
+}
+
+bool Viewer::load_vmd_files(const std::vector<std::string>& paths, std::string* err,
+                            bool merge) {
+    if (paths.empty()) return false;
+    std::string last_error;
+    int loaded = 0;
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        // merge=true 时全部叠加到当前动作；否则第一个替换、其余叠加。
+        const bool stack = merge || i > 0;
+        std::string e;
+        if (!load_vmd_file(paths[i], &e, stack)) {
+            last_error = e;
+            break;
+        }
+        ++loaded;
+    }
+    if (loaded == 0) {
+        if (err) *err = last_error.empty() ? "VMD 导入失败" : last_error;
+        return false;
+    }
+    if (loaded < static_cast<int>(paths.size())) {
+        if (err) *err = last_error;
+        return false;
+    }
+    return true;
 }
 
 bool Viewer::load_camera_file(const std::string& path, std::string* err) {
@@ -1604,6 +1702,7 @@ void Viewer::clear_camera_motion() {
 void Viewer::clear_motion() {
     motion.reset();
     motion_binding = pmx::VmdBinding{};
+    motion_sources.clear();
     motion_frame = 0.0f;
     motion_playing = false;
     motion_dirty = false;
@@ -1821,14 +1920,23 @@ void on_drop(GLFWwindow* window, int count, const char** paths) {
         return;
     }
 
+    // 一次拖入多个 VMD：全部叠加播放（已有模型动作时保留原动作）。
+    std::vector<std::string> vmd_paths;
+    for (int i = 0; i < count; ++i) {
+        const std::string path = paths[i];
+        if (ends(path, ".vmd")) vmd_paths.push_back(path);
+    }
+    if (!vmd_paths.empty()) {
+        std::string err;
+        if (!viewer->load_vmd_files(vmd_paths, &err, true)) viewer->error = err;
+        else viewer->error.clear();
+        return;
+    }
+
     const std::string path = paths[0];
     if (ends(path, ".vpd")) {
         std::string err;
         if (!viewer->apply_vpd_file(path, &err)) viewer->error = err;
-        else viewer->error.clear();
-    } else if (ends(path, ".vmd")) {
-        std::string err;
-        if (!viewer->load_vmd_file(path, &err)) viewer->error = err;
         else viewer->error.clear();
     }
 }

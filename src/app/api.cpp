@@ -1467,8 +1467,9 @@ JsonValue cmd_animation_load(Viewer& viewer, const JsonValue& params) {
 
     std::string error;
     const bool camera_only = optional_bool(params, "camera_only", false);
+    const bool merge = optional_bool(params, "merge", false);
     const bool ok = camera_only ? viewer.load_camera_file(path, &error)
-                                : viewer.load_vmd_file(path, &error);
+                                : viewer.load_vmd_file(path, &error, merge);
     if (!ok) throw ApiError{error};
     if (viewer.pose) {
         if (viewer.morph_dirty) viewer.apply_morphs();

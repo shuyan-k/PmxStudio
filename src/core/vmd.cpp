@@ -561,6 +561,29 @@ VmdBinding bind_vmd(const Model& model, const VmdMotion& motion) {
     return binding;
 }
 
+void merge_vmd(VmdMotion& dst, const VmdMotion& src) {
+    for (const VmdBoneTrack& track : src.bone_tracks) {
+        auto it = std::find_if(dst.bone_tracks.begin(), dst.bone_tracks.end(),
+                               [&](const VmdBoneTrack& t) { return t.name == track.name; });
+        if (it != dst.bone_tracks.end()) {
+            *it = track;
+        } else {
+            dst.bone_tracks.push_back(track);
+        }
+    }
+    for (const VmdMorphTrack& track : src.morph_tracks) {
+        auto it = std::find_if(dst.morph_tracks.begin(), dst.morph_tracks.end(),
+                               [&](const VmdMorphTrack& t) { return t.name == track.name; });
+        if (it != dst.morph_tracks.end()) {
+            *it = track;
+        } else {
+            dst.morph_tracks.push_back(track);
+        }
+    }
+    if (!src.ik_frames.empty()) dst.ik_frames = src.ik_frames;
+    dst.max_frame = dst.model_max_frame();
+}
+
 void evaluate_vmd(const VmdMotion& motion, const VmdBinding& binding, double frame,
                   Pose& pose, MorphWeights* morph_weights) {
     pose.reset();

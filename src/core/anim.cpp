@@ -213,6 +213,28 @@ AnimClip from_vmd(const VmdMotion& motion, const VmdBinding& binding) {
     return clip;
 }
 
+void merge_clip(AnimClip& dst, const AnimClip& src) {
+    for (const AnimBoneTrack& track : src.bones) {
+        const int index = dst.find_bone_track(track.bone, track.name);
+        if (index >= 0) {
+            dst.bones[static_cast<std::size_t>(index)] = track;
+        } else {
+            dst.bones.push_back(track);
+        }
+    }
+    for (const AnimMorphTrack& track : src.morphs) {
+        const int index = dst.find_morph_track(track.morph, track.name);
+        if (index >= 0) {
+            dst.morphs[static_cast<std::size_t>(index)] = track;
+        } else {
+            dst.morphs.push_back(track);
+        }
+    }
+    if (!src.ik.empty()) dst.ik = src.ik;
+    if (dst.name.empty()) dst.name = src.name;
+    dst.sort_keys();
+}
+
 VmdMotion to_vmd(const AnimClip& clip, const Model* model, const std::string& model_name) {
     VmdMotion motion;
     motion.version = "0002";

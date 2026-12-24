@@ -107,6 +107,10 @@ public:
 // camera_track_from_vmd 单独取出，两者互不影响。
 AnimClip from_vmd(const VmdMotion& motion, const VmdBinding& binding);
 
+// 把 src 的轨道叠加到 dst：同一骨骼 / 形态轨道以 src 覆盖，其余保留；
+// src 带表示枠帧时覆盖 dst 的表示枠帧。用于同时播放多个 VMD。
+void merge_clip(AnimClip& dst, const AnimClip& src);
+
 // AnimClip -> VMD：未匹配的轨道按原名写出，绑定索引只用于补名字。
 // 只写模型动作，相机动作请用 to_vmd_camera。
 VmdMotion to_vmd(const AnimClip& clip, const Model* model = nullptr,
